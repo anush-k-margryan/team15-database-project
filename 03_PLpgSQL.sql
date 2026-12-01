@@ -1,29 +1,13 @@
--- =====================================================================
 -- Team #15 - Faculty Evaluation & Student Feedback Platform
--- Phase 4 - Functions, triggers, views, indexes and transaction
---           examples (PL/pgSQL)
--- Run after 01_DDL.sql and 02_DML.sql.
---
--- Some test statements below are WRONG ON PURPOSE (marked "EXPECTED ERROR").
--- They show that a trigger or a function stops bad data. Run the file
--- with psql WITHOUT ON_ERROR_STOP, so psql continues after these errors:
---     psql -d team15 -f 03_PLpgSQL.sql
--- Correct test examples are inside BEGIN ... ROLLBACK, so the data does
--- not change after the tests.
---
--- In the tests we use a fixed date '2026-12-01 12:00' as "now", because
--- our generated data uses this date as today (see generate_data.py).
--- =====================================================================
+-- Phase 4 - functions, triggers, views, indexes, transactions
+-- run after 01 and 02, without ON_ERROR_STOP
+-- lines marked EXPECTED ERROR are wrong on purpose (to show the checks work)
+-- '2026-12-01 12:00' is used as today in the tests
 
 
--- =====================================================================
--- PART 1. FUNCTIONS
--- =====================================================================
+-- ========== part 1: functions ==========
 
--- 1.1 fn_check_eligibility
--- Returns 'eligible' or the reason why the student cannot submit
--- an evaluation for this period (rules 1-4). Used by trigger 1 and
--- by fn_submit_evaluation.
+-- returns 'eligible' or why the student can't evaluate
 CREATE OR REPLACE FUNCTION fn_check_eligibility(p_enrollment_id INT,
                                                 p_period_id     INT,
                                                 p_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
@@ -76,9 +60,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- 1.2 fn_offering_avg_score
--- Average score of a course offering. Returns NULL if the offering has
--- fewer evaluations than min_responses of its period (rule 7, anonymity).
+-- average score of an offering, null if there are not enough evaluations
 CREATE OR REPLACE FUNCTION fn_offering_avg_score(p_offering_id INT)
 RETURNS NUMERIC
 AS $$
@@ -103,8 +85,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- 1.3 fn_participation_rate
--- Percent of enrolled students who submitted an evaluation for the offering.
+-- % of enrolled students who evaluated
 CREATE OR REPLACE FUNCTION fn_participation_rate(p_offering_id INT)
 RETURNS NUMERIC
 AS $$
@@ -130,13 +111,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- =====================================================================
--- PART 2. TRIGGERS
--- =====================================================================
+-- ========== part 2: triggers ==========
 
--- Trigger 1: EVALUATION, before insert
--- Does not allow an evaluation if the student is not enrolled, the period
--- is not open, the offering is wrong, or it is already submitted.
+-- trigger 1 (evaluation, before insert): student must be eligible
 CREATE OR REPLACE FUNCTION trg_evaluation_check()
 RETURNS TRIGGER
 AS $$
@@ -156,9 +133,7 @@ CREATE TRIGGER evaluation_check
     FOR EACH ROW EXECUTE FUNCTION trg_evaluation_check();
 
 
--- Trigger 2: QUESTION_RESPONSE, before insert
--- The question must be in the form of the evaluation period, and the score
--- must be between scale_min and scale_max of the question (rule 5).
+-- trigger 2 (question_response, before insert): question from the right form, score in range
 CREATE OR REPLACE FUNCTION trg_response_check()
 RETURNS TRIGGER
 AS $$
@@ -195,9 +170,7 @@ CREATE TRIGGER response_check
     FOR EACH ROW EXECUTE FUNCTION trg_response_check();
 
 
--- Trigger 3: WRITTEN_FEEDBACK, before insert
--- Every new comment starts as 'pending' (rule 6), even if the insert
--- statement gives another status.
+-- trigger 3 (written_feedback, before insert): new comment is always pending
 CREATE OR REPLACE FUNCTION trg_feedback_pending()
 RETURNS TRIGGER
 AS $$
@@ -212,9 +185,7 @@ CREATE TRIGGER feedback_pending
     FOR EACH ROW EXECUTE FUNCTION trg_feedback_pending();
 
 
--- Trigger 4: FEEDBACK_REVIEW, after insert
--- After a review, the visibility of the comment becomes the decision of
--- the administrator. Old reviews stay as history.
+-- trigger 4 (feedback_review, after insert): comment gets the decision of the review
 CREATE OR REPLACE FUNCTION trg_review_apply()
 RETURNS TRIGGER
 AS $$
@@ -231,8 +202,7 @@ CREATE TRIGGER review_apply
     FOR EACH ROW EXECUTE FUNCTION trg_review_apply();
 
 
--- Trigger 5: FACULTY, before delete
--- A faculty member is never deleted, the status becomes 'inactive' (rule 8).
+-- trigger 5 (faculty, before delete): we never delete faculty
 CREATE OR REPLACE FUNCTION trg_faculty_no_delete()
 RETURNS TRIGGER
 AS $$
@@ -246,14 +216,7 @@ CREATE TRIGGER faculty_no_delete
     FOR EACH ROW EXECUTE FUNCTION trg_faculty_no_delete();
 
 
--- Trigger 6: STUDENT, FACULTY, ADMINISTRATOR, MANAGEMENT, before insert
--- The email must be unique in all four user tables without upper/lower case
--- (rule 9). Inside one table the unique index on lower(email) does this
--- (see 01_DDL.sql). This trigger checks all four tables before a new user
--- is added. (BEFORE INSERT: the new row is not in the table yet.)
-
--- Helper function: TRUE if the email already exists in one of the four
--- user tables (we compare in lower case). Triggers 6 and 8 use it.
+-- helper: true if the email is already in one of the 4 user tables (lower case)
 CREATE OR REPLACE FUNCTION fn_email_exists(p_email VARCHAR)
 RETURNS BOOLEAN
 AS $$
@@ -265,6 +228,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- trigger 6 (4 user tables, before insert): email must not exist
 CREATE OR REPLACE FUNCTION trg_email_unique()
 RETURNS TRIGGER
 AS $$
@@ -286,19 +250,13 @@ CREATE TRIGGER email_unique BEFORE INSERT ON management
     FOR EACH ROW EXECUTE FUNCTION trg_email_unique();
 
 
--- Trigger 7: QUESTION_RESPONSE, before update
--- The same checks as trigger 2, but when an answer is changed: the new
--- score must also be between scale_min and scale_max. It uses the same
--- trigger function as trigger 2.
+-- trigger 7 (question_response, before update): same check as trigger 2
 CREATE TRIGGER response_check_update
     BEFORE UPDATE ON question_response
     FOR EACH ROW EXECUTE FUNCTION trg_response_check();
 
 
--- Trigger 8: STUDENT, FACULTY, ADMINISTRATOR, MANAGEMENT, before update
--- When a user changes the email, the new email must not exist in the
--- four user tables. If the email did not change (for example only the
--- name changed), there is nothing to check.
+-- trigger 8 (4 user tables, before update): new email must not exist
 CREATE OR REPLACE FUNCTION trg_email_unique_update()
 RETURNS TRIGGER
 AS $$
@@ -322,18 +280,9 @@ CREATE TRIGGER email_unique_update BEFORE UPDATE ON management
     FOR EACH ROW EXECUTE FUNCTION trg_email_unique_update();
 
 
--- =====================================================================
--- PART 3. FUNCTIONS THAT CHANGE DATA
--- These functions return nothing (RETURNS VOID). We run them with SELECT,
--- for example: SELECT fn_deactivate_faculty(1);
--- =====================================================================
+-- ========== part 3: functions that change data ==========
 
--- 3.1 fn_submit_evaluation
--- Saves the evaluation, the answers and the optional comment together.
--- Every evaluation form has 3 questions (display_order 1, 2, 3), so the
--- function gets 3 scores: p_score1 is the answer to question 1, and so on.
--- One SELECT statement is one transaction: if any check or insert inside
--- the function fails, nothing is saved (no "half" evaluations).
+-- saves evaluation + 3 answers + comment together, if one fails nothing is saved
 CREATE OR REPLACE FUNCTION fn_submit_evaluation(p_enrollment_id    INT,
                                                 p_period_id        INT,
                                                 p_expected_grade   CHAR(1),
@@ -354,39 +303,31 @@ DECLARE
     v_q2      INT;
     v_q3      INT;
 BEGIN
-    -- 1) Is the student allowed to submit?
     v_check := fn_check_eligibility(p_enrollment_id, p_period_id, p_submitted_at);
     IF v_check <> 'eligible' THEN
         RAISE EXCEPTION 'Cannot submit evaluation: %', v_check;
     END IF;
 
-    -- 2) Completeness: all questions of the form must be answered
     IF p_score1 IS NULL OR p_score2 IS NULL OR p_score3 IS NULL THEN
         RAISE EXCEPTION 'All questions must be answered';
     END IF;
 
-    -- 3) Find the form of the period and its 3 questions
     SELECT form_id INTO v_form_id FROM evaluation_period WHERE period_id = p_period_id;
     SELECT question_id INTO v_q1 FROM evaluation_question WHERE form_id = v_form_id AND display_order = 1;
     SELECT question_id INTO v_q2 FROM evaluation_question WHERE form_id = v_form_id AND display_order = 2;
     SELECT question_id INTO v_q3 FROM evaluation_question WHERE form_id = v_form_id AND display_order = 3;
 
-    -- 4) Save the evaluation (trigger 1 checks it again)
     INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
     VALUES (p_enrollment_id, p_period_id, p_submitted_at, p_expected_grade, p_attendance_level, p_weekly_hours);
 
-    -- the new evaluation (one enrollment has only one evaluation in one period)
     SELECT evaluation_id INTO v_eval_id
     FROM evaluation
     WHERE enrollment_id = p_enrollment_id AND period_id = p_period_id;
 
-    -- 5) Save the 3 answers. Trigger 2 checks the score range, and
-    --    UNIQUE(evaluation_id, question_id) stops two answers for one question.
     INSERT INTO question_response (evaluation_id, question_id, score) VALUES (v_eval_id, v_q1, p_score1);
     INSERT INTO question_response (evaluation_id, question_id, score) VALUES (v_eval_id, v_q2, p_score2);
     INSERT INTO question_response (evaluation_id, question_id, score) VALUES (v_eval_id, v_q3, p_score3);
 
-    -- 6) Save the comment, if there is one (trigger 3 makes it 'pending')
     IF p_comment IS NOT NULL AND p_comment <> '' THEN
         INSERT INTO written_feedback (evaluation_id, comment_text, created_at)
         VALUES (v_eval_id, p_comment, p_submitted_at);
@@ -397,9 +338,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- 3.2 fn_review_feedback
--- Saves the decision of an administrator. Trigger 4 then changes the
--- visibility of the comment.
+-- saves the review of an admin (then trigger 4 updates the comment)
 CREATE OR REPLACE FUNCTION fn_review_feedback(p_feedback_id INT,
                                               p_admin_id    INT,
                                               p_decision    VARCHAR(10),
@@ -418,9 +357,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- 3.3 fn_deactivate_faculty
--- Makes a faculty member inactive. Nothing is deleted: department
--- connections, old offerings and evaluations stay.
+-- makes faculty inactive, nothing is deleted
 CREATE OR REPLACE FUNCTION fn_deactivate_faculty(p_faculty_id INT)
 RETURNS VOID
 AS $$
@@ -435,12 +372,9 @@ END;
 $$ LANGUAGE plpgsql;
 
 
--- =====================================================================
--- PART 4. VIEWS (no student columns, so evaluations stay anonymous)
--- =====================================================================
+-- ========== part 4: views (no student columns) ==========
 
--- Results for faculty: only offerings with at least min_responses
--- evaluations are shown (rule 7).
+-- results for faculty, only if there are enough evaluations
 CREATE VIEW v_faculty_results AS
 SELECT o.offering_id,
        o.faculty_id,
@@ -461,7 +395,7 @@ GROUP BY o.offering_id, o.faculty_id, f.first_name, f.last_name, c.course_code, 
          t.semester, t.academic_year, p.min_responses
 HAVING COUNT(DISTINCT e.evaluation_id) >= p.min_responses;
 
--- Approved comments for faculty (without student or enrollment columns)
+-- approved comments for faculty
 CREATE VIEW v_approved_comments AS
 SELECT o.faculty_id,
        o.offering_id,
@@ -474,77 +408,41 @@ JOIN course_offering o   ON o.offering_id = p.offering_id
 WHERE w.visibility_status = 'approved';
 
 
--- =====================================================================
--- PART 5. INDEXES WITH EXPLAIN ANALYZE BEFORE AND AFTER
--- For every index we run the same query before and after creating it.
--- Compare the plan (Seq Scan -> Index Scan / Index Only Scan) and the
--- "Execution Time" at the end of the output.
--- =====================================================================
+-- ========== part 5: indexes, explain analyze before and after ==========
 
--- ---------------------------------------------------------------------
--- Index 1: ENROLLMENT(offering_id)
--- Used by queries 6 and 11 and by fn_participation_rate: enrollments of
--- one offering. UNIQUE(student_id, offering_id) starts with student_id,
--- so it does not help here.
--- ---------------------------------------------------------------------
--- BEFORE
+-- index 1: enrollment(offering_id) for q6, q11 (the unique index starts with student_id)
 EXPLAIN ANALYZE
 SELECT COUNT(*) FROM enrollment
 WHERE offering_id = 995 AND enrollment_status = 'enrolled';
 
 CREATE INDEX idx_enrollment_offering ON enrollment (offering_id);
 
--- AFTER
 EXPLAIN ANALYZE
 SELECT COUNT(*) FROM enrollment
 WHERE offering_id = 995 AND enrollment_status = 'enrolled';
 
 
--- ---------------------------------------------------------------------
--- Index 2: EVALUATION(period_id)
--- Reports by evaluation period (queries 3, 4, 5, 7, 10, 12).
--- UNIQUE(enrollment_id, period_id) starts with enrollment_id, so it does
--- not help much when we search by period: in the BEFORE plan PostgreSQL
--- reads the WHOLE unique index (high cost), in the AFTER plan it goes
--- directly to the rows of one period.
--- ---------------------------------------------------------------------
--- BEFORE
+-- index 2: evaluation(period_id) for q3, q4, q5, q7, q10, q12
 EXPLAIN ANALYZE
 SELECT COUNT(*) FROM evaluation WHERE period_id = 600;
 
 CREATE INDEX idx_evaluation_period ON evaluation (period_id);
 
--- AFTER
 EXPLAIN ANALYZE
 SELECT COUNT(*) FROM evaluation WHERE period_id = 600;
 
 
--- ---------------------------------------------------------------------
--- Index 3: COURSE_OFFERING(faculty_id)
--- Query 5, query 8 and the view v_faculty_results look for the course
--- offerings of a faculty member. PostgreSQL does not create indexes on
--- foreign key columns automatically, so without this index it reads the
--- whole COURSE_OFFERING table every time.
--- ---------------------------------------------------------------------
--- BEFORE
+-- index 3: course_offering(faculty_id) for q5, q8 and v_faculty_results
 EXPLAIN ANALYZE
 SELECT offering_id, section FROM course_offering WHERE faculty_id = 95;
 
 CREATE INDEX idx_offering_faculty ON course_offering (faculty_id);
 
--- AFTER
 EXPLAIN ANALYZE
 SELECT offering_id, section FROM course_offering WHERE faculty_id = 95;
 
 
--- ---------------------------------------------------------------------
--- Index 4: partial index WRITTEN_FEEDBACK(created_at) WHERE pending
--- The moderation list (query 9) takes pending comments, oldest first.
--- Only about 2% of comments are pending, so the index is very small
--- (16 kB, the table is 168 kB). Without the index PostgreSQL reads the
--- whole table (Seq Scan); with the index it reads only the pending rows.
--- ---------------------------------------------------------------------
--- BEFORE
+-- index 4: partial index, only pending comments (q9, moderation list)
 EXPLAIN ANALYZE
 SELECT feedback_id, created_at, comment_text
 FROM written_feedback
@@ -555,7 +453,6 @@ LIMIT 20;
 CREATE INDEX idx_feedback_pending ON written_feedback (created_at)
     WHERE visibility_status = 'pending';
 
--- AFTER
 EXPLAIN ANALYZE
 SELECT feedback_id, created_at, comment_text
 FROM written_feedback
@@ -564,18 +461,13 @@ ORDER BY created_at
 LIMIT 20;
 
 
--- =====================================================================
--- PART 6. TESTS: FUNCTIONS
--- Test data (generated with seed 15):
---   enrollment 598 - enrolled in offering 78 (Fall 2026), not evaluated yet
---   enrollment 603 - dropped from offering 78
---   period 78      - period of offering 78, open until 2026-12-11 23:59, form 988
---   enrollment 2 / period 1 - Fall 2022, the period is closed
--- =====================================================================
-SELECT fn_check_eligibility(598, 78, '2026-12-01 12:00') AS correct_case;      -- eligible
-SELECT fn_check_eligibility(603, 78, '2026-12-01 12:00') AS dropped_student;   -- not enrolled
-SELECT fn_check_eligibility(2,   1,  '2026-12-01 12:00') AS closed_period;     -- not open
-SELECT fn_check_eligibility(598, 1,  '2026-12-01 12:00') AS wrong_offering;    -- different offerings
+-- ========== part 6: tests for functions ==========
+-- 598 = enrolled in offering 78, 603 = dropped, period 78 is open (form 988)
+
+SELECT fn_check_eligibility(598, 78, '2026-12-01 12:00') AS correct_case;
+SELECT fn_check_eligibility(603, 78, '2026-12-01 12:00') AS dropped_student;
+SELECT fn_check_eligibility(2,   1,  '2026-12-01 12:00') AS closed_period;
+SELECT fn_check_eligibility(598, 1,  '2026-12-01 12:00') AS wrong_offering;
 
 SELECT offering_id,
        fn_offering_avg_score(offering_id) AS average_score,
@@ -585,132 +477,118 @@ WHERE offering_id BETWEEN 1 AND 10
 ORDER BY offering_id;
 
 
--- =====================================================================
--- PART 7. TESTS: TRIGGERS (correct and wrong examples for each)
--- =====================================================================
+-- ========== part 7: tests for triggers ==========
 
--- Trigger 1 (EVALUATION, before insert) ---------------------------------
--- correct: enrolled student, open period
+-- trigger 1 ok
 BEGIN;
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (598, 78, '2026-12-01 12:00', 'B', '>90%', 5);
 SELECT evaluation_id, enrollment_id, period_id FROM evaluation WHERE enrollment_id = 598;
 ROLLBACK;
--- wrong: dropped student -> EXPECTED ERROR
+-- trigger 1, dropped student -> EXPECTED ERROR
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (603, 78, '2026-12-01 12:00', 'B', '>90%', 5);
 
 
--- Trigger 2 (QUESTION_RESPONSE, before insert or update) -----------------
--- form 988 has questions 2962 - 2964 (scale 1 to 5)
+-- trigger 2 ok
 BEGIN;
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (598, 78, '2026-12-01 12:00', 'A', '>90%', 6);
--- correct: question of the right form, score 4
 INSERT INTO question_response (evaluation_id, question_id, score)
 VALUES ((SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598), 2962, 4);
 SELECT * FROM question_response WHERE evaluation_id = (SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598);
 ROLLBACK;
 
+-- trigger 2, question from another form -> EXPECTED ERROR
 BEGIN;
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (598, 78, '2026-12-01 12:00', 'A', '>90%', 6);
--- wrong: question 1 belongs to form 1, not to form 988 -> EXPECTED ERROR
 INSERT INTO question_response (evaluation_id, question_id, score)
 VALUES ((SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598), 1, 4);
 ROLLBACK;
 
+-- trigger 2, score 7 -> EXPECTED ERROR
 BEGIN;
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (598, 78, '2026-12-01 12:00', 'A', '>90%', 6);
--- wrong: score 7 is out of the range 1..5 -> EXPECTED ERROR
 INSERT INTO question_response (evaluation_id, question_id, score)
 VALUES ((SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598), 2962, 7);
 ROLLBACK;
 
 
--- Trigger 3 (WRITTEN_FEEDBACK, before insert) ----------------------------
--- The insert asks for 'approved', but the trigger saves 'pending'.
+-- trigger 3: we insert 'approved' but it saves 'pending'
 BEGIN;
 INSERT INTO evaluation (enrollment_id, period_id, submitted_at, expected_grade, attendance_level, weekly_hours)
 VALUES (598, 78, '2026-12-01 12:00', 'A', '>90%', 6);
 INSERT INTO written_feedback (evaluation_id, comment_text, visibility_status)
 VALUES ((SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598), 'Very good course.', 'approved');
-SELECT feedback_id, comment_text, visibility_status       -- shows 'pending'
+SELECT feedback_id, comment_text, visibility_status
 FROM written_feedback
 WHERE evaluation_id = (SELECT evaluation_id FROM evaluation WHERE enrollment_id = 598);
 ROLLBACK;
--- wrong: empty comment -> EXPECTED ERROR (CHECK constraint)
+-- empty comment -> EXPECTED ERROR
 INSERT INTO written_feedback (evaluation_id, comment_text) VALUES (1, '');
 
 
--- Trigger 4 (FEEDBACK_REVIEW, after insert) ------------------------------
--- correct: comment 454 is pending; after the review it becomes 'approved'
+-- trigger 4 ok, pending comment 454 becomes approved
 BEGIN;
 SELECT feedback_id, visibility_status FROM written_feedback WHERE feedback_id = 454;
 SELECT fn_review_feedback(454, 1, 'approved', 'ok');
 SELECT feedback_id, visibility_status FROM written_feedback WHERE feedback_id = 454;
 ROLLBACK;
--- wrong: rejected without a real reason -> EXPECTED ERROR (CHECK), status stays 'pending'
+-- rejected but reason is ok -> EXPECTED ERROR
 SELECT fn_review_feedback(454, 1, 'rejected', 'ok');
 
 
--- Trigger 5 (FACULTY, before delete) -------------------------------------
--- correct way: deactivate (nothing is deleted)
+-- trigger 5: the right way is to deactivate
 BEGIN;
 SELECT fn_deactivate_faculty(1);
 SELECT faculty_id, status FROM faculty WHERE faculty_id = 1;
 ROLLBACK;
--- wrong: delete -> EXPECTED ERROR
+-- delete -> EXPECTED ERROR
 DELETE FROM faculty WHERE faculty_id = 1;
 
 
--- Trigger 6 (email unique in all user tables) ----------------------------
--- correct: a new, unused email
+-- trigger 6 ok, new email
 BEGIN;
 INSERT INTO faculty (email, first_name, last_name, academic_rank, employment_type, hire_date)
 VALUES ('new.lecturer@fictional-uni.edu', 'New', 'Lecturer', 'Lecturer', 'part-time', '2026-09-01');
 SELECT faculty_id, email FROM faculty WHERE email = 'new.lecturer@fictional-uni.edu';
 ROLLBACK;
--- wrong: student 1 already has sona_nersisyan@student.fictional-uni.edu (here in upper case) -> EXPECTED ERROR
+-- email of student 1 (upper case) -> EXPECTED ERROR
 INSERT INTO faculty (email, first_name, last_name, academic_rank, employment_type, hire_date)
 VALUES ('SONA_NERSISYAN@student.fictional-uni.edu', 'Sona', 'Nersisyan', 'Lecturer', 'part-time', '2026-09-01');
--- wrong: same email in the same table with different letter case -> EXPECTED ERROR
--- (the trigger stops it first; the unique index on lower(email) would also stop it)
+-- same email in the same table -> EXPECTED ERROR
 INSERT INTO student (email, first_name, last_name, degree_program, admission_year)
 VALUES ('Sona_Nersisyan@STUDENT.fictional-uni.edu', 'Sona', 'Nersisyan', 'BS in Computer Science', 2026);
 
 
--- Trigger 7 (QUESTION_RESPONSE, before update) -------------------------
--- correct: change an answer to another score inside the range
+-- trigger 7 ok
 BEGIN;
 UPDATE question_response SET score = 4 WHERE response_id = 1;
 SELECT response_id, score FROM question_response WHERE response_id = 1;
 ROLLBACK;
--- wrong: change an answer to 9 (out of the range 1..5) -> EXPECTED ERROR
+-- score 9 -> EXPECTED ERROR
 UPDATE question_response SET score = 9 WHERE response_id = 1;
 
 
--- Trigger 8 (email unique, before update) --------------------------------
--- correct: change only the name (the email is not checked)
+-- trigger 8 ok, only the name changes
 BEGIN;
 UPDATE faculty SET last_name = 'Petrosyan' WHERE faculty_id = 1;
 SELECT faculty_id, last_name, email FROM faculty WHERE faculty_id = 1;
 ROLLBACK;
--- correct: change the email to a new, unused email
+-- trigger 8 ok, new email
 BEGIN;
 UPDATE faculty SET email = 'new.email@fictional-uni.edu' WHERE faculty_id = 1;
 SELECT faculty_id, email FROM faculty WHERE faculty_id = 1;
 ROLLBACK;
--- wrong: change the email to the email of student 1 -> EXPECTED ERROR
+-- email of student 1 -> EXPECTED ERROR
 UPDATE faculty SET email = 'SONA_NERSISYAN@student.fictional-uni.edu' WHERE faculty_id = 1;
 
 
--- =====================================================================
--- PART 8. TESTS: DATA-CHANGING FUNCTIONS AND TRANSACTIONS
--- =====================================================================
+-- ========== part 8: tests for functions that change data, transactions ==========
 
--- 8.1 fn_submit_evaluation - correct: all 3 questions of form 988 + comment
+-- submit evaluation ok
 BEGIN;
 SELECT fn_submit_evaluation(598, 78, 'A', '>90%', 6, 5, 4, 5,
                             'Clear explanations and useful homework.', '2026-12-01 12:00');
@@ -722,36 +600,27 @@ WHERE e.enrollment_id = 598
 GROUP BY e.evaluation_id, w.visibility_status;
 ROLLBACK;
 
--- 8.2 fn_submit_evaluation - wrong: the third answer is missing (NULL) -> EXPECTED ERROR
+-- one answer missing -> EXPECTED ERROR
 SELECT fn_submit_evaluation(598, 78, 'A', '>90%', 6, 5, 4, NULL, NULL, '2026-12-01 12:00');
 
--- 8.3 fn_submit_evaluation - wrong: the third score is 9 (out of range 1..5).
--- The evaluation row and the first 2 answers are inserted first, then the
--- 3rd answer fails. Because one SELECT is one transaction, the evaluation and
--- the first 2 answers are also cancelled -> EXPECTED ERROR
+-- third score is 9 -> EXPECTED ERROR, and nothing is saved (count = 0)
 SELECT fn_submit_evaluation(598, 78, 'A', '>90%', 6, 5, 4, 9, NULL, '2026-12-01 12:00');
--- Nothing was saved: the result is 0
 SELECT COUNT(*) AS saved_evaluations FROM evaluation WHERE enrollment_id = 598;
 
--- 8.4 A simple transaction with ROLLBACK
-SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;     -- before
+-- rollback: capacity is the same as before
+SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;
 BEGIN;
 UPDATE course_offering SET capacity = capacity + 10 WHERE offering_id = 78;
-SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;     -- changed inside the transaction
+SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;
 ROLLBACK;
-SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;     -- the same as before
+SELECT offering_id, capacity FROM course_offering WHERE offering_id = 78;
 
--- 8.5 A transaction with COMMIT: two changes saved together.
--- An administrator moves a student from offering 78 to another section:
--- the old enrollment becomes 'dropped' and a new enrollment is added.
--- Both changes are saved together or not at all.
--- (We undo it at the end, so the script can be run again.)
+-- commit: move student 439 from offering 78 to 13, both changes together
 SELECT enrollment_id, offering_id, enrollment_status FROM enrollment WHERE enrollment_id = 600;
 BEGIN;
 UPDATE enrollment
    SET enrollment_status = 'dropped', status_changed_at = '2026-12-01 12:00'
  WHERE enrollment_id = 600;
--- (enrollment 600 belongs to student 439)
 INSERT INTO enrollment (student_id, offering_id, enrollment_status, enrolled_at)
 VALUES (439, 13, 'enrolled', '2026-12-01 12:00');
 COMMIT;
@@ -759,7 +628,7 @@ SELECT e.enrollment_id, e.offering_id, e.enrollment_status
 FROM enrollment e
 WHERE e.student_id = (SELECT student_id FROM enrollment WHERE enrollment_id = 600)
   AND e.offering_id IN (78, 13);
--- undo the demo
+-- undo it
 BEGIN;
 DELETE FROM enrollment
  WHERE offering_id = 13

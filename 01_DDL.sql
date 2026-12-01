@@ -1,11 +1,9 @@
 -- =====================================================================
 -- Team #15 - Faculty Evaluation & Student Feedback Platform
--- Phase 4 - DDL script: creates the full database schema
--- Database: PostgreSQL
 -- Run order: 01_DDL.sql -> 02_DML.sql -> 03_PLpgSQL.sql -> 04_Reports.sql
 -- =====================================================================
 
--- Drop old tables (children first), so the script can be run again
+-- Drop old tables 
 DROP TABLE IF EXISTS feedback_review     CASCADE;
 DROP TABLE IF EXISTS written_feedback    CASCADE;
 DROP TABLE IF EXISTS question_response   CASCADE;
@@ -30,9 +28,8 @@ DROP TABLE IF EXISTS management          CASCADE;
 -- All emails are fictional university emails (domain fictional-uni.edu,
 -- students: student.fictional-uni.edu). We do not use real emails.
 -- Every email is unique without upper/lower case
--- (rule 9). Inside one table this is done with a unique index on
--- lower(email). Between the tables it is checked by trigger 6
--- (see 03_PLpgSQL.sql).
+-- Inside one table this is done with a unique index on
+-- lower(email).
 -- ---------------------------------------------------------------------
 CREATE TABLE management (
     manager_id      SERIAL       PRIMARY KEY,

@@ -18,6 +18,8 @@ generate_data.py            Python script that created 02_DML.sql
                             and tests (one correct and one wrong example per trigger)
 04_Reports.sql              The 14 report queries from the Queries Specification
 Reflective_Report.pdf       Short reflective report
+run_all.sh                  Runs all scripts in the correct order on a new database
+outputs/                    The output of every script from our test run
 
 
 HOW TO RUN

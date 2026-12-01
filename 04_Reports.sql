@@ -1,24 +1,11 @@
--- =====================================================================
 -- Team #15 - Faculty Evaluation & Student Feedback Platform
--- Phase 4 - Reports: real-life data operations from the Phase 3
---           Queries Specification (queries 1 - 14)
--- Run after 01_DDL.sql, 02_DML.sql and 03_PLpgSQL.sql
--- (query 10 uses the function fn_offering_avg_score from 03_PLpgSQL.sql).
---
--- Our generated data uses 2026-12-01 12:00 as "today". Queries that need
--- the current time take it from a small CTE (WITH today AS ...), so the
--- results are the same on every computer. In the real system this
--- would be CURRENT_TIMESTAMP.
--- =====================================================================
+-- Phase 4 - reports (queries 1-14 from the queries specification)
+-- run after 01, 02 and 03 (query 10 uses fn_offering_avg_score from 03)
+-- we use '2026-12-01 12:00' as today, the same date as in our data
 
 
--- ---------------------------------------------------------------------
--- Query 1. Which evaluations can a student submit now?
--- User: student (here student 222)
--- Tables: ENROLLMENT, COURSE_OFFERING, EVALUATION_PERIOD, EVALUATION
--- Method: INNER JOIN + correlated NOT EXISTS (removes the evaluations
---         that are already submitted)
--- ---------------------------------------------------------------------
+-- Q1: evaluations that student 222 can still submit
+-- not exists = skip the ones already submitted
 WITH today AS (SELECT '2026-12-01 12:00'::TIMESTAMP AS now_ts)
 SELECT o.offering_id,
        o.section,
@@ -38,12 +25,7 @@ WHERE en.student_id = 222
 ORDER BY p.closes_at;
 
 
--- ---------------------------------------------------------------------
--- Query 2. What is offered in a selected term and who teaches it?
--- User: student, administrator (here Fall 2026)
--- Tables: COURSE, COURSE_OFFERING, FACULTY, ACADEMIC_TERM
--- Method: INNER JOIN
--- ---------------------------------------------------------------------
+-- Q2: courses in Fall 2026 and who teaches them
 SELECT c.course_code,
        c.course_title,
        o.section,
@@ -58,13 +40,8 @@ WHERE t.semester = 'Fall' AND t.academic_year = 2026
 ORDER BY c.course_code, o.section;
 
 
--- ---------------------------------------------------------------------
--- Query 3. Which evaluation periods got zero responses?
--- User: administrator (only closed periods)
--- Tables: COURSE, COURSE_OFFERING, EVALUATION_PERIOD, EVALUATION
--- Method: LEFT JOIN, so periods without evaluations are also in the
---         result (their evaluation columns are NULL)
--- ---------------------------------------------------------------------
+-- Q3: closed periods where nobody answered
+-- left join so the periods with no evaluations stay (evaluation_id is null)
 WITH today AS (SELECT '2026-12-01 12:00'::TIMESTAMP AS now_ts)
 SELECT p.period_id,
        c.course_code,
@@ -80,13 +57,8 @@ WHERE e.evaluation_id IS NULL
 ORDER BY p.closes_at DESC;
 
 
--- ---------------------------------------------------------------------
--- Query 4. Which departments have little evaluation activity?
--- User: management
--- Tables: DEPARTMENT, COURSE, COURSE_OFFERING, EVALUATION_PERIOD, EVALUATION
--- Method: RIGHT JOIN with DEPARTMENT on the right side, so departments
---         without any evaluations stay in the result with 0
--- ---------------------------------------------------------------------
+-- Q4: departments with less than 50 evaluations
+-- right join so departments with 0 evaluations are also shown
 SELECT d.dept_code,
        d.name,
        COUNT(e.evaluation_id) AS number_of_evaluations
@@ -100,15 +72,8 @@ HAVING COUNT(e.evaluation_id) < 50
 ORDER BY number_of_evaluations, d.dept_code;
 
 
--- ---------------------------------------------------------------------
--- Query 5. Which faculty score higher than the average of their department?
--- User: management
--- Tables: FACULTY, FACULTY_DEPARTMENT, COURSE_OFFERING, EVALUATION_PERIOD,
---         EVALUATION, QUESTION_RESPONSE
--- Method: correlated subquery in HAVING. For every faculty member the
---         subquery finds the average of his or her PRIMARY department
---         (fd.department_id comes from the outer query).
--- ---------------------------------------------------------------------
+-- Q5: faculty with average higher than their primary department
+-- correlated subquery: fd.department_id comes from the outer query
 SELECT f.faculty_id,
        f.first_name || ' ' || f.last_name AS faculty_name,
        fd.department_id                   AS primary_department,
@@ -131,13 +96,8 @@ HAVING AVG(r.score) > (SELECT AVG(r2.score)
 ORDER BY primary_department, faculty_average DESC;
 
 
--- ---------------------------------------------------------------------
--- Query 6. Which offerings have participation lower than average?
--- User: administrator, management (20 offerings with the lowest participation)
--- Tables: COURSE_OFFERING, ENROLLMENT, EVALUATION
--- Method: subquery in FROM (derived table "x" with participation per
---         offering) and a scalar subquery for the average participation
--- ---------------------------------------------------------------------
+-- Q6: offerings with participation lower than the average (lowest 20)
+-- x = participation of each offering, the second subquery = the average
 SELECT x.offering_id,
        x.enrolled_students,
        x.evaluations,
@@ -161,14 +121,8 @@ ORDER BY x.participation_percent, x.offering_id
 LIMIT 20;
 
 
--- ---------------------------------------------------------------------
--- Query 7. Which questions get scores lower than the average of the term?
--- User: administrator, management (here Spring 2026)
--- Tables: ACADEMIC_TERM, COURSE_OFFERING, EVALUATION_PERIOD, EVALUATION,
---         QUESTION_RESPONSE, EVALUATION_QUESTION
--- Method: GROUP BY question text (the same question is used in many forms)
---         and a scalar subquery in HAVING with the average of the whole term
--- ---------------------------------------------------------------------
+-- Q7: questions with lower score than the term average (Spring 2026)
+-- grouped by question text, because the same question is in many forms
 SELECT q.category,
        q.question_text,
        COUNT(r.response_id)   AS answers,
@@ -191,13 +145,8 @@ HAVING AVG(r.score) < (SELECT AVG(r2.score)
 ORDER BY question_average;
 
 
--- ---------------------------------------------------------------------
--- Query 8. Which approved comments belong to a faculty member?
--- User: faculty member (here faculty 95)
--- Tables: FACULTY, COURSE_OFFERING, EVALUATION_PERIOD, EVALUATION, WRITTEN_FEEDBACK
--- Method: INNER JOIN + filter on 'approved'. We do NOT select any student
---         or enrollment columns, so the comments stay anonymous (rule 7).
--- ---------------------------------------------------------------------
+-- Q8: approved comments of faculty 95
+-- no student columns here, so the comments stay anonymous
 SELECT f.first_name || ' ' || f.last_name AS faculty_name,
        o.offering_id,
        w.comment_text,
@@ -212,14 +161,8 @@ WHERE f.faculty_id = 95
 ORDER BY w.created_at DESC;
 
 
--- ---------------------------------------------------------------------
--- Query 9. Which comments are waiting for moderation (oldest first)?
--- User: administrator (the first 20 in the queue)
--- Tables: WRITTEN_FEEDBACK, FEEDBACK_REVIEW
--- Method: LEFT JOIN, so comments that have no review yet are included
---         (review columns are NULL). Uses the partial index
---         idx_feedback_pending (created_at) from 03_PLpgSQL.sql.
--- ---------------------------------------------------------------------
+-- Q9: pending comments for moderation, oldest first (first 20)
+-- left join: comments without any review yet
 SELECT w.feedback_id,
        w.created_at,
        w.comment_text
@@ -231,16 +174,9 @@ ORDER BY w.created_at
 LIMIT 20;
 
 
--- ---------------------------------------------------------------------
--- Query 10. How do the ratings of a course change between terms or instructors?
--- User: management (here course DS002-114)
--- Tables: COURSE, COURSE_OFFERING (two times), ACADEMIC_TERM, FACULTY,
---         and EVALUATION_PERIOD, EVALUATION, QUESTION_RESPONSE inside
---         fn_offering_avg_score
--- Method: SELF JOIN of COURSE_OFFERING: o1 is an offering in one term and
---         o2 is an offering of the SAME course in the next term.
---         The average is NULL when there are too few evaluations (rule 7).
--- ---------------------------------------------------------------------
+-- Q10: how course DS002-114 changes from one term to the next
+-- self join: o1 = offering in one term, o2 = same course in the next term
+-- the average is null if there are too few evaluations
 SELECT c.course_code,
        t1.semester || ' ' || t1.academic_year      AS first_term,
        f1.last_name                                AS first_instructor,
@@ -262,15 +198,8 @@ WHERE c.course_code = 'DS002-114'
 ORDER BY o1.term_id, o1.offering_id, o2.offering_id;
 
 
--- ---------------------------------------------------------------------
--- Query 11. Which students in the courses of a department did not
---           evaluate yet, when the period closes in the next two days?
--- User: administrator, for reminder emails (here department 39).
---       This is the same list as the reminder operation in Phase 3.
--- Tables: STUDENT, ENROLLMENT, COURSE_OFFERING, COURSE, EVALUATION_PERIOD, EVALUATION
--- Method: subquery with IN (the offerings of the department), the
---         two-day condition on closes_at, and NOT EXISTS on EVALUATION
--- ---------------------------------------------------------------------
+-- Q11: students of department 39 who did not evaluate yet and the
+-- period closes in the next 2 days (for the reminder emails)
 WITH today AS (SELECT '2026-12-01 12:00'::TIMESTAMP AS now_ts,
                       '2026-12-03 12:00'::TIMESTAMP AS in_two_days)
 SELECT s.student_id,
@@ -298,15 +227,9 @@ WHERE en.enrollment_status = 'enrolled'
 ORDER BY p.closes_at, c.course_code, student_name;
 
 
--- ---------------------------------------------------------------------
--- Query 12. Who are the top 3 faculty in each department in a term?
--- User: management (here Spring 2026, the last finished term)
--- Tables: FACULTY, COURSE, COURSE_OFFERING, ACADEMIC_TERM, EVALUATION_PERIOD,
---         EVALUATION, QUESTION_RESPONSE
--- Method: subquery in FROM + RANK() window function. The department is
---         the department of the course. Only faculty with at least 5
---         evaluations in the department are ranked.
--- ---------------------------------------------------------------------
+-- Q12: top 3 faculty in each department in Spring 2026
+-- rank() inside the subquery, then we keep ranking <= 3
+-- only faculty with at least 5 evaluations
 SELECT x.department_id,
        x.ranking,
        x.faculty_name,
@@ -331,12 +254,7 @@ WHERE x.ranking <= 3
 ORDER BY x.department_id, x.ranking;
 
 
--- ---------------------------------------------------------------------
--- Query 13. Do students who expect a higher grade give higher scores?
--- User: management, administrator
--- Tables: EVALUATION, QUESTION_RESPONSE
--- Method: GROUP BY expected_grade (and then attendance_level) with AVG and COUNT
--- ---------------------------------------------------------------------
+-- Q13: average score by expected grade
 SELECT e.expected_grade,
        COUNT(DISTINCT e.evaluation_id) AS evaluations,
        ROUND(AVG(r.score), 2)          AS average_score
@@ -345,6 +263,7 @@ JOIN question_response r ON r.evaluation_id = e.evaluation_id
 GROUP BY e.expected_grade
 ORDER BY e.expected_grade;
 
+-- and by attendance
 SELECT e.attendance_level,
        COUNT(DISTINCT e.evaluation_id) AS evaluations,
        ROUND(AVG(r.score), 2)          AS average_score
@@ -354,13 +273,8 @@ GROUP BY e.attendance_level
 ORDER BY average_score DESC;
 
 
--- ---------------------------------------------------------------------
--- Query 14. Which faculty members work in more than one department?
--- User: administrator, management
--- Tables: FACULTY, FACULTY_DEPARTMENT, DEPARTMENT
--- Method: INNER JOIN + GROUP BY with HAVING COUNT(*) > 1. We also count
---         how many different schools (colleges) these departments belong to.
--- ---------------------------------------------------------------------
+-- Q14: faculty who work in more than one department
+-- schools = in how many different schools these departments are
 SELECT f.faculty_id,
        f.first_name || ' ' || f.last_name AS faculty_name,
        COUNT(*)                           AS departments,
